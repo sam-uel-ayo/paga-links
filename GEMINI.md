@@ -79,3 +79,10 @@ Purpose: a demo for a Paga Engine "Technical Integration Intern" application. It
   2. Mandatory IP whitelisting conflicts with serverless hosts (Vercel has no fixed outbound IP) and with laptop/mobile connections whose IPs change.
   3. /status sample response has no explicit paid/state field; paid status must be inferred from amounts or the callback.
   4. Two different documented hash recipes for /paymentRequest exist in third-party specs vs the official docs.
+
+# Known gotcha 2 (verified)
+- ALWAYS send `expiryDateTimeUTC` on /paymentRequest (24h ahead, format "YYYY-MM-DDTHH:mm:ss", no Z). The docs list it as optional, but omitting it makes the sandbox return HTTP 500 with a Java NullPointerException message about "expiryDateTime is null". It is not part of the hash.
+
+# Known gotcha 3 (verified)
+- paymentMethods must be ["BANK_TRANSFER","REQUEST_MONEY"]. FUNDING_USSD returns status 109 "Payer bank id must be provided when FUNDING_USSD payment method is included". Do not add it.
+- Callback events seen in docs: PAYMENT_COMPLETE, PAYMENT_REQUEST_EXPIRED, PAYMENT_ERROR (PARTIAL_PAYMENT is mentioned by a third-party source, unverified). Only mark PAID on a full payment; map expiry to EXPIRED and errors to FAILED; log everything.
