@@ -35,7 +35,6 @@ Purpose: a demo for a Paga Engine "Technical Integration Intern" application. It
 
 ## POST /status
 - Body { referenceNumber }. hash = referenceNumber + hashKey.
-- Response: statusCode, statusMessage, data { requestAmount, totalPaymentAmount, currency, expiryDateTimeUTC, refundStatus }. The sample does not show an explicit "paid" state, so use totalPaymentAmount >= requestAmount as the paid check and LOG the full raw response in webhook_events so we can verify the shape against a real sandbox payment.
 
 ## POST /banks
 - Body { referenceNumber }. hash = referenceNumber + hashKey. Returns banks[] with name, uuid, sortCode.
@@ -48,7 +47,6 @@ Purpose: a demo for a Paga Engine "Technical Integration Intern" application. It
 - callBackUrl must be publicly reachable. Locally, use a tunnel (cloudflared or ngrok) and set APP_URL to the tunnel URL. localhost cannot receive callbacks.
 
 # Business rules
-- Callback is a trigger, not the truth. Flow: verify hash -> log -> call /status -> only if totalPaymentAmount >= requestAmount mark PAID.
 - Idempotent and atomic: `UPDATE invoices SET status='PAID', paid_at=now(), paga_txn_id=$2 WHERE ref=$1 AND status='PENDING'`. Check rows affected. If 0 rows, log step "duplicate_ignored" and still return 200.
 - Unknown reference in a callback: log "unknown_ref" and return 200.
 - Log every step to webhook_events with these step names: invoice_created, paga_request_sent, paga_request_ok, callback_received, hash_valid, hash_invalid, status_checked, marked_paid, duplicate_ignored, unknown_ref, recheck_requested. Mask secrets in detail JSON (never store keys or the hash key).
@@ -86,3 +84,20 @@ Purpose: a demo for a Paga Engine "Technical Integration Intern" application. It
 # Known gotcha 3 (verified)
 - paymentMethods must be ["BANK_TRANSFER","REQUEST_MONEY"]. FUNDING_USSD returns status 109 "Payer bank id must be provided when FUNDING_USSD payment method is included". Do not add it.
 - Callback events seen in docs: PAYMENT_COMPLETE, PAYMENT_REQUEST_EXPIRED, PAYMENT_ERROR (PARTIAL_PAYMENT is mentioned by a third-party source, unverified). Only mark PAID on a full payment; map expiry to EXPIRED and errors to FAILED; log everything.
+
+# Verified from a real sandbox payment
+- Callback hash formula CONFIRMED against a real payload: SHA-512(notificationId + statusCode + externalReferenceNumber + state + outstandingBalance as "0.00" + hashKey).
+- Real callback: event PAYMENT_COMPLETE, state CONSUMED, outstandingBalance 0.00, paymentAmount 1018.6, cumulativePaymentAmount 1018.6, collectionFee 18.6 (invoice of 1000; payer pays the fee), fundingDetails.paymentReferenceNumber = simulator ref.
+- invoices.total_amount = totalPaymentAmount from the /paymentRequest response (amount + fee). Add this column.
+- The simulator needs the temporary account number from BANK_TRANSFER properties; send totalPaymentAmount, not the invoice amount.
+
+# /status payment state (VERIFIED on real sandbox data)
+- Response shape: { statusCode "0" (outer, always "0" if the reference exists), data: { statusCode, statusMessage, requestAmount, totalPaymentAmount, expiryDateTimeUTC, ... } }.
+- The payment state is the NESTED code `data.data.statusCode` (our getStatus returns { httpStatus, data } so it is `res.data.data.statusCode`):
+  "1" = pending (also lists paymentMethods), "0" = paid/success (paymentMethods gone), "-2" = expired, "-3" = cancelled.
+- requestAmount/totalPaymentAmount are the QUOTED figures, not what was paid. Never compare them to decide PAID.
+- Unknown reference: outer statusCode "-1", "no record found".
+
+# Final paid rules
+- Callback: verify hash AND event PAYMENT_COMPLETE AND state CONSUMED AND outstandingBalance 0 AND cumulativePaymentAmount >= invoices.total_amount -> atomic UPDATE to PAID. Then call /status and log `status_confirmed` (nested code "0") or `status_mismatch` (anything else) with the raw response. Do not block on /status.
+- Recheck button: call /status; nested "0" -> mark PAID (atomic, only from PENDING); "1" -> stay PENDING; "-2" -> EXPIRED; "-3" -> FAILED. Log `recheck_requested` and `status_checked`.

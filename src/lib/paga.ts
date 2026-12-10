@@ -73,7 +73,8 @@ export async function createPaymentRequest(invoice: InvoiceInput) {
     isSuppressMessages: true,
     payerCollectionFeeShare: 1.0,
     payeeCollectionFeeShare: 0.0,
-    callBackUrl: `${appUrl}/api/paga/callback`,
+    callBackUrl:
+      process.env.CALLBACK_URL_OVERRIDE || `${appUrl}/api/paga/callback`,
     paymentMethods: ["BANK_TRANSFER", "REQUEST_MONEY"],
     expiryDateTimeUTC,
   };
