@@ -13,6 +13,7 @@ async function main() {
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     paid_at TIMESTAMPTZ
   )`;
+  await sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS total_amount NUMERIC(14,2)`;
   await sql`CREATE TABLE IF NOT EXISTS webhook_events (
     id SERIAL PRIMARY KEY,
     ref TEXT,

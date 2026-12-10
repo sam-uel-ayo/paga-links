@@ -23,6 +23,14 @@ async function main() {
   });
   console.log("Paga response:", JSON.stringify(res, null, 2));
 
+  if (res.data?.totalPaymentAmount != null) {
+    await sql`
+      UPDATE invoices
+      SET total_amount = ${res.data.totalPaymentAmount}
+      WHERE ref = ${ref}
+    `;
+  }
+
   const methods: Array<{ name?: string; properties?: Record<string, string> }> =
     Array.isArray(res.data?.paymentMethods) ? res.data.paymentMethods : [];
 
