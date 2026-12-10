@@ -12,7 +12,12 @@ export function pagaHash(fields: Field[]): string {
   return crypto.createHash("sha512").update(joined).digest("hex");
 }
 
-export async function pagaPost(path: string, body: object, hashFields: Field[]) {
+export async function pagaPost(
+  path: string,
+  body: object,
+  hashFields: Field[],
+  signal?: AbortSignal
+) {
   const auth = Buffer.from(
     `${process.env.PAGA_PUBLIC_KEY}:${process.env.PAGA_SECRET_KEY}`
   ).toString("base64");
@@ -26,6 +31,7 @@ export async function pagaPost(path: string, body: object, hashFields: Field[]) 
       hash: pagaHash(hashFields),
     },
     body: JSON.stringify(body),
+    signal,
   });
   const text = await res.text();
   try {
@@ -49,7 +55,10 @@ export interface InvoiceInput {
   customer_name?: string | null;
 }
 
-export async function createPaymentRequest(invoice: InvoiceInput) {
+export async function createPaymentRequest(
+  invoice: InvoiceInput,
+  signal?: AbortSignal
+) {
   const amount = Number(invoice.amount);
   const currency = "NGN";
   const appUrl = (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
@@ -80,13 +89,12 @@ export async function createPaymentRequest(invoice: InvoiceInput) {
   };
 
   // Hash order per Paga /paymentRequest spec; skip unsent payer/payee fields
-  return pagaPost("/paymentRequest", body, [
-    invoice.ref,
-    amount,
-    currency,
-    payer.phoneNumber,
-    payer.email,
-  ]);
+  return pagaPost(
+    "/paymentRequest",
+    body,
+    [invoice.ref, amount, currency, payer.phoneNumber, payer.email],
+    signal
+  );
 }
 
 export interface PagaCallbackBody {

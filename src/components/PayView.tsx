@@ -43,6 +43,7 @@ export function PayView({ initialInvoice }: { initialInvoice: InvoiceRecord }) {
 
   const bankTransfer = extractBankTransfer(invoice.payment_methods);
   const webPaymentLink = extractWebPaymentLink(invoice);
+  const hasDetails = Boolean(bankTransfer || webPaymentLink);
 
   return (
     <div className="min-h-screen bg-[#f8f7f4] px-4 py-8 text-zinc-900">
@@ -104,6 +105,16 @@ export function PayView({ initialInvoice }: { initialInvoice: InvoiceRecord }) {
               This payment could not be completed. Please ask the merchant for
               a new link.
             </div>
+          ) : !hasDetails ? (
+            <div className="mt-6 rounded-xl border border-stone-200 bg-stone-50 p-5 text-center">
+              <div className="mx-auto h-5 w-5 animate-spin rounded-full border-2 border-stone-300 border-t-[#0f766e]" />
+              <p className="mt-3 text-sm font-medium text-zinc-800">
+                Getting your payment details...
+              </p>
+              <p className="mt-1 text-xs text-stone-500">
+                Retrying automatically every 2s
+              </p>
+            </div>
           ) : (
             <div className="mt-6 space-y-5">
               {/* Bank Transfer Details */}
@@ -152,7 +163,7 @@ export function PayView({ initialInvoice }: { initialInvoice: InvoiceRecord }) {
         </div>
 
         {/* Sandbox Simulator Guide */}
-        {invoice.status === "PENDING" && (
+        {invoice.status === "PENDING" && hasDetails && (
           <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
               How to pay in the sandbox

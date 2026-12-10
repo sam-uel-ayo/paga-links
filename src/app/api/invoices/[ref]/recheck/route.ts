@@ -3,6 +3,7 @@ import { sql } from "@/lib/db";
 import { getStatus } from "@/lib/paga";
 import {
   applyStatusOutcome,
+  backfillFromStatus,
   logEvent,
   ReconcileInvoice,
 } from "@/lib/reconcile";
@@ -14,11 +15,13 @@ export async function POST(
   const { ref } = await params;
 
   const rows = await sql`
-    SELECT id, ref, amount, total_amount, status
+    SELECT id, ref, amount, total_amount, status, payment_methods
     FROM invoices
     WHERE ref = ${ref}
   `;
-  const invoice = rows[0] as ReconcileInvoice | undefined;
+  const invoice = rows[0] as
+    | (ReconcileInvoice & { payment_methods?: unknown })
+    | undefined;
 
   if (!invoice) {
     return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
@@ -28,6 +31,10 @@ export async function POST(
 
   const statusRes = await getStatus(ref);
   await logEvent(ref, "status_checked", statusRes);
+
+  if (invoice.status === "PENDING" && invoice.payment_methods === null) {
+    await backfillFromStatus(ref, statusRes, true);
+  }
 
   await applyStatusOutcome(invoice, statusRes);
 

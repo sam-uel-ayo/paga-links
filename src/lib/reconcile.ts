@@ -121,3 +121,86 @@ export async function applyStatusOutcome(
     await markInvoiceTerminal(invoice.ref, "FAILED");
   }
 }
+
+/**
+ * Backfills payment_methods, pay_link, and total_amount from a /status response
+ * when Paga has the request (nested statusCode "1") but local details were lost.
+ */
+export async function backfillFromStatus(
+  ref: string,
+  statusRes: { httpStatus: number; data: Record<string, unknown> | string },
+  markFailedIfMissing = false
+): Promise<{
+  backfilled: boolean;
+  markedFailed: boolean;
+  totalAmount: number | null;
+  payLink: string | null;
+}> {
+  const outer =
+    typeof statusRes.data === "object" && statusRes.data !== null
+      ? (statusRes.data as {
+          statusCode?: string;
+          data?: Record<string, unknown>;
+        })
+      : undefined;
+
+  if (markFailedIfMissing && outer?.statusCode === "-1") {
+    await markInvoiceTerminal(ref, "FAILED");
+    await logEvent(ref, "paga_request_failed", statusRes);
+    return {
+      backfilled: false,
+      markedFailed: true,
+      totalAmount: null,
+      payLink: null,
+    };
+  }
+
+  const inner = outer?.data;
+  const nestedCode =
+    typeof inner?.statusCode === "string" ? inner.statusCode : undefined;
+  const paymentMethods = Array.isArray(inner?.paymentMethods)
+    ? (inner.paymentMethods as Array<{
+        name?: string;
+        properties?: Record<string, string>;
+      }>)
+    : null;
+
+  if (nestedCode !== "1" || !paymentMethods || paymentMethods.length === 0) {
+    return {
+      backfilled: false,
+      markedFailed: false,
+      totalAmount: null,
+      payLink: null,
+    };
+  }
+
+  const requestMoney = paymentMethods.find((m) => m.name === "REQUEST_MONEY");
+  const payLink = requestMoney?.properties?.WebPaymentLink ?? null;
+  const totalAmount =
+    inner?.totalPaymentAmount != null ? Number(inner.totalPaymentAmount) : null;
+
+  const updated = await sql`
+    UPDATE invoices
+    SET
+      payment_methods = ${JSON.stringify(paymentMethods)}::jsonb,
+      pay_link = COALESCE(${payLink}, pay_link),
+      total_amount = COALESCE(${totalAmount}, total_amount)
+    WHERE ref = ${ref} AND payment_methods IS NULL
+    RETURNING ref
+  `;
+
+  if (updated.length > 0) {
+    await logEvent(ref, "details_backfilled", {
+      totalAmount,
+      payLink,
+      methodCount: paymentMethods.length,
+    });
+  }
+
+  return {
+    backfilled: updated.length > 0,
+    markedFailed: false,
+    totalAmount,
+    payLink,
+  };
+}
