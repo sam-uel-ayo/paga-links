@@ -16,6 +16,7 @@ async function main() {
   await sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS total_amount NUMERIC(14,2)`;
   await sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payment_methods JSONB`;
   await sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS pay_link TEXT`;
+  await sql`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS visitor_id TEXT`;
   await sql`CREATE TABLE IF NOT EXISTS webhook_events (
     id SERIAL PRIMARY KEY,
     ref TEXT,

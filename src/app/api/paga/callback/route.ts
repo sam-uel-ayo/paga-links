@@ -31,6 +31,13 @@ export async function POST(req: NextRequest) {
   try {
     await logEvent(ref, "callback_received", { ip, body });
 
+    if (ip !== "51.136.123.148") {
+      await logEvent(ref, "callback_ip_unexpected", {
+        ip,
+        expected: "51.136.123.148",
+      });
+    }
+
     if (!verifyCallbackHash(body)) {
       await logEvent(ref, "hash_invalid", {
         receivedHash: body?.hash ?? null,

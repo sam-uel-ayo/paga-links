@@ -3,17 +3,31 @@ import { NextRequest, NextResponse } from "next/server";
 import { sql } from "@/lib/db";
 import { createPaymentRequest } from "@/lib/paga";
 import { logEvent } from "@/lib/reconcile";
+import { attachVisitorCookie, getOrCreateVisitorId } from "@/lib/visitor";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const { visitorId, isNew } = getOrCreateVisitorId(req);
+
   const invoices = await sql`
     SELECT *
     FROM invoices
+    WHERE visitor_id = ${visitorId}
     ORDER BY created_at DESC, id DESC
   `;
-  return NextResponse.json({ invoices });
+
+  const res = NextResponse.json({ invoices });
+  return attachVisitorCookie(res, visitorId, isNew);
 }
 
 export async function POST(req: NextRequest) {
+  const { visitorId, isNew } = getOrCreateVisitorId(req);
+  const respond = (data: unknown, status: number) =>
+    attachVisitorCookie(
+      NextResponse.json(data, { status }),
+      visitorId,
+      isNew
+    );
+
   let body: {
     item?: unknown;
     amount?: unknown;
@@ -25,7 +39,7 @@ export async function POST(req: NextRequest) {
   try {
     body = await req.json();
   } catch {
-    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+    return respond({ error: "Invalid JSON body" }, 400);
   }
 
   const item = typeof body.item === "string" ? body.item.trim() : "";
@@ -44,26 +58,43 @@ export async function POST(req: NextRequest) {
       : null;
 
   if (!item) {
-    return NextResponse.json({ error: "item is required" }, { status: 400 });
+    return respond({ error: "item is required" }, 400);
   }
-  if (!Number.isFinite(amount) || amount <= 0) {
-    return NextResponse.json(
-      { error: "amount must be a positive number" },
-      { status: 400 }
+  if (item.length > 60) {
+    return respond({ error: "item must be 60 characters or fewer" }, 400);
+  }
+  if (!Number.isFinite(amount) || amount < 100 || amount > 50000) {
+    return respond(
+      { error: "amount must be between 100 and 50000 NGN" },
+      400
     );
   }
   if (!customerPhone && !customerEmail) {
-    return NextResponse.json(
+    return respond(
       { error: "customer_phone or customer_email is required" },
-      { status: 400 }
+      400
+    );
+  }
+
+  const [{ cnt }] = await sql`
+    SELECT COUNT(*)::int AS cnt
+    FROM invoices
+    WHERE visitor_id = ${visitorId}
+      AND created_at >= now() - interval '1 hour'
+  `;
+
+  if (cnt >= 10) {
+    return respond(
+      { error: "Rate limit exceeded: maximum 10 invoices per hour" },
+      429
     );
   }
 
   const ref = `PL${Date.now().toString(36)}${crypto.randomBytes(3).toString("hex")}`;
 
   await sql`
-    INSERT INTO invoices (ref, item, amount, customer_phone, customer_email, status)
-    VALUES (${ref}, ${item}, ${amount}, ${customerPhone}, ${customerEmail}, ${"PENDING"})
+    INSERT INTO invoices (ref, item, amount, customer_phone, customer_email, status, visitor_id)
+    VALUES (${ref}, ${item}, ${amount}, ${customerPhone}, ${customerEmail}, ${"PENDING"}, ${visitorId})
   `;
 
   await logEvent(ref, "invoice_created", {
@@ -92,9 +123,9 @@ export async function POST(req: NextRequest) {
 
   if (!isOk) {
     await logEvent(ref, "paga_request_failed", pagaRes);
-    return NextResponse.json(
+    return respond(
       { error: "Paga paymentRequest failed", ref, paga: pagaRes },
-      { status: 502 }
+      502
     );
   }
 
@@ -122,11 +153,13 @@ export async function POST(req: NextRequest) {
     WHERE ref = ${ref}
   `;
 
-  const origin = req.nextUrl.origin;
-  const payUrl = `${origin}/pay/${ref}`;
+  const baseUrl = (
+    process.env.PUBLIC_BASE_URL || req.nextUrl.origin
+  ).replace(/\/$/, "");
+  const payUrl = `${baseUrl}/pay/${ref}`;
   const digitsPhone = (customerPhone || "").replace(/\D/g, "");
   const message = `Pay for ${item} (Total: NGN ${totalAmount.toFixed(2)}): ${payUrl}`;
   const whatsappUrl = `https://wa.me/${digitsPhone}?text=${encodeURIComponent(message)}`;
 
-  return NextResponse.json({ ref, payUrl, whatsappUrl }, { status: 201 });
+  return respond({ ref, payUrl, whatsappUrl }, 201);
 }

@@ -24,7 +24,12 @@ export async function POST(
     );
   }
 
-  const targetUrl = `${req.nextUrl.origin}/api/paga/callback`;
+  // Behind a TLS-terminating tunnel (e.g. ngrok), req.nextUrl.origin can become https://localhost:3000
+  const origin = req.nextUrl.origin.replace(
+    /^https:\/\/(localhost|127\.0\.0\.1)\b/,
+    "http://$1"
+  );
+  const targetUrl = `${origin}/api/paga/callback`;
   const replayRes = await fetch(targetUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
