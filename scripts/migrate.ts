@@ -1,0 +1,25 @@
+import { sql } from "../src/lib/db";
+
+async function main() {
+  await sql`CREATE TABLE IF NOT EXISTS invoices (
+    id SERIAL PRIMARY KEY,
+    ref TEXT UNIQUE NOT NULL,
+    item TEXT NOT NULL,
+    amount NUMERIC(14,2) NOT NULL,
+    customer_phone TEXT,
+    customer_email TEXT,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    paga_txn_id TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    paid_at TIMESTAMPTZ
+  )`;
+  await sql`CREATE TABLE IF NOT EXISTS webhook_events (
+    id SERIAL PRIMARY KEY,
+    ref TEXT,
+    step TEXT NOT NULL,
+    detail JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`;
+  console.log("migration done");
+}
+main().catch((e) => { console.error(e); process.exit(1); });
